@@ -3,11 +3,15 @@ import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 import player from 'play-sound';
+import nodemailer from 'nodemailer';
 
 dotenv.config();
 
 const PORT = process.env.PORT || 3000;
 const VOICE_FILE = process.env.VOICE_FILE || path.resolve('./voice.mp3');
+const PACKAGE_NAME = '@vedsu/foldin';
+
+// ─── Audio ────────────────────────────────────────────────────────────────────
 
 const audio = player({});
 
@@ -16,7 +20,6 @@ function playVoiceNote() {
     if (!fs.existsSync(VOICE_FILE)) {
       return reject(new Error(`Voice file not found: ${VOICE_FILE}`));
     }
-
     audio.play(VOICE_FILE, (err) => {
       if (err) return reject(err);
       resolve();
@@ -30,6 +33,63 @@ function triggerAlert(message) {
     .then(() => console.log('Played voice note successfully.'))
     .catch((err) => console.error('Could not play voice note:', err.message));
 }
+
+// ─── Email ────────────────────────────────────────────────────────────────────
+
+const mailer = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    user: process.env.GMAIL_USER,
+    pass: process.env.GMAIL_APP_PASSWORD,
+  },
+});
+
+async function sendEmail(subject, text) {
+  try {
+    await mailer.sendMail({
+      from: process.env.GMAIL_USER,
+      to: process.env.GMAIL_USER,
+      subject,
+      text,
+    });
+    console.log(`Email sent: ${subject}`);
+  } catch (err) {
+    console.error('Email failed:', err.message);
+  }
+}
+
+// ─── npm download tracker ─────────────────────────────────────────────────────
+
+let lastDownloadCount = 0;
+
+async function checkNpmDownloads() {
+  try {
+    const res = await fetch(`https://api.npmjs.org/downloads/point/last-day/${PACKAGE_NAME}`);
+    const data = await res.json();
+    const count = data.downloads ?? 0;
+
+    console.log(`npm downloads today: ${count}`);
+
+    if (count > lastDownloadCount) {
+      const diff = count - lastDownloadCount;
+      lastDownloadCount = count;
+
+      const subject = `📦 Foldin downloaded ${diff} new time${diff > 1 ? 's' : ''}!`;
+      const text = `Your package ${PACKAGE_NAME} has ${count} downloads today. ${diff} new since last check.`;
+
+      await sendEmail(subject, text);
+      triggerAlert(`Foldin downloaded ${diff} new time${diff > 1 ? 's' : ''}!`);
+    }
+  } catch (err) {
+    console.error('npm check failed:', err.message);
+  }
+}
+
+// Check immediately on start, then every hour
+checkNpmDownloads();
+setInterval(checkNpmDownloads, 60 * 60 * 1000);
+
+// ─── Server ───────────────────────────────────────────────────────────────────
 
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/health') {
@@ -93,4 +153,5 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, () => {
   console.log(`Notify Bell running on http://localhost:${PORT}`);
   console.log(`Voice file: ${VOICE_FILE}`);
+  console.log(`Watching npm package: ${PACKAGE_NAME}`);
 });
